@@ -10,14 +10,20 @@
     { id: 'palindrome', name: 'Palindrome Play', icon: '↔', color: 'sage', desc: 'Words that come full circle.', tag: 'WORDPLAY · AT YOUR PACE' },
     { id: 'emoji', name: 'Emoji Echo', icon: '☺', color: 'peach', desc: 'Watch, remember, and repeat.', tag: 'PATTERNS · GROWING SEQUENCES' }
   ];
-  let state = { sessions: [], best: {}, focusLength: 25, draft: null };
+  let state = { sessions: [], best: {}, focusLength: 25, shortLength: 5, longLength: 15, gamesUnlocked: false, draft: null };
   let storageAvailable = true;
   try {
     const saved = JSON.parse(localStorage.getItem(STORE) || 'null');
     if (saved && typeof saved === 'object') {
       state.sessions = Array.isArray(saved.sessions) ? saved.sessions.filter(s => s && typeof s.id === 'string' && Number.isFinite(s.seconds) && s.seconds > 0 && !Number.isNaN(Date.parse(s.date)) && typeof s.task === 'string') : [];
       state.best = saved.best && typeof saved.best === 'object' ? saved.best : {};
-      state.focusLength = [15, 20, 25, 45, 60].includes(saved.focusLength) ? saved.focusLength : 25;
+      for (const kind of Object.keys(modes)) {
+        const key = kind + 'Length';
+        if (Number.isInteger(saved[key]) && saved[key] >= 1 && saved[key] <= 1440) {
+          state[key] = saved[key];
+        }
+      }
+      state.gamesUnlocked = saved.gamesUnlocked === true;
       state.draft = saved.draft;
     }
   } catch { storageAvailable = false; }
@@ -50,10 +56,12 @@
   // Wall-clock timing keeps the session accurate when the tab is in the background.
   let mode = 'focus', total = state.focusLength * 60, elapsed = 0, startedAt = null;
   let activeSessionId = uid();
-  $('focus-length').value = String(state.focusLength);
-  modes.focus = total;
+  for (const kind of Object.keys(modes)) {
+    modes[kind] = state[kind + 'Length'] * 60;
+    $(kind + '-length').value = String(state[kind + 'Length']);
+  }
   const draft = state.draft;
-  if (draft && ['focus', 'short', 'long'].includes(draft.mode) && Number.isFinite(draft.total) && draft.total >= 60 && draft.total <= 3600 && Number.isFinite(draft.elapsed) && draft.elapsed >= 0 && draft.elapsed <= draft.total) {
+  if (draft && ['focus', 'short', 'long'].includes(draft.mode) && Number.isFinite(draft.total) && draft.total >= 60 && draft.total <= 86400 && Number.isFinite(draft.elapsed) && draft.elapsed >= 0 && draft.elapsed <= draft.total) {
     mode = draft.mode; total = draft.total; elapsed = draft.elapsed;
     startedAt = Number.isFinite(draft.startedAt) && draft.startedAt <= Date.now() ? draft.startedAt : null;
     activeSessionId = typeof draft.id === 'string' ? draft.id : uid();
@@ -74,7 +82,9 @@
     $('timer-overline').textContent = mode === 'focus' ? 'LET’S GROW A LITTLE' : 'A LITTLE ROOM TO BREATHE';
     $('timer-caption').textContent = mode === 'focus' ? 'a fresh start, just for you' : 'rest is productive, too';
     $('finish-timer').hidden = spent < 1;
-    $('focus-length').disabled = spent > 0 || startedAt !== null;
+    for (const kind of Object.keys(modes)) {
+      $(kind + '-length').disabled = kind === mode && (spent > 0 || startedAt !== null);
+    }
     document.querySelectorAll('[data-mode]').forEach(btn => btn.classList.toggle('selected', btn.dataset.mode === mode));
   }
   function pauseTimer() { if (startedAt !== null) { elapsed = secondsElapsed(); startedAt = null; saveDraft(); renderTimer(); } }
@@ -85,16 +95,20 @@
   }
   function resetTimer() { startedAt = null; elapsed = 0; total = modes[mode]; activeSessionId = uid(); saveDraft(); renderTimer(); }
   function completeTimer() {
+    if (mode === 'focus') {
+      state.gamesUnlocked = true;
+      updateGameAccess();
+    }
     saveSession(total);
     const wasFocus = mode === 'focus'; resetTimer();
-    toast(wasFocus ? 'A little win! Your session is saved. Make room for a break.' : 'Feeling refreshed? Your next little step is waiting.');
+    toast(wasFocus ? 'A little win! Your session is saved and the break room is unlocked.' : 'Feeling refreshed? Your next little step is waiting.');
   }
   $('start-timer').addEventListener('click', () => {
     if (startedAt !== null) pauseTimer();
     else { startedAt = Date.now(); saveDraft(); renderTimer(); }
   });
   $('finish-timer').addEventListener('click', () => {
-    const spent = secondsElapsed(); saveSession(spent); resetTimer(); toast(mode === 'focus' ? 'Your focus session is saved. Every little bit counts.' : 'Break finished. Welcome back.');
+    const spent = secondsElapsed(); if (spent >= total) { completeTimer(); return; } saveSession(spent); resetTimer(); toast(mode === 'focus' ? 'Your focus session is saved. Every little bit counts.' : 'Break finished. Welcome back.');
   });
   let pendingReset = null;
   function requestReset(action) {
@@ -107,7 +121,21 @@
     if (mode === btn.dataset.mode) return;
     requestReset(() => { mode = btn.dataset.mode; resetTimer(); });
   }));
-  $('focus-length').addEventListener('change', () => { state.focusLength = Number($('focus-length').value); modes.focus = state.focusLength * 60; if (mode === 'focus') resetTimer(); persist(); });
+  for (const kind of Object.keys(modes)) {
+    const field = $(kind + '-length');
+    field.addEventListener('change', () => {
+      const value = Number(field.value);
+      if (!Number.isInteger(value) || value < 1 || value > 1440) {
+        field.value = String(state[kind + 'Length']);
+        toast('Enter a whole number from 1 to 1,440 minutes.');
+        return;
+      }
+      state[kind + 'Length'] = value;
+      modes[kind] = value * 60;
+      if (kind === mode) resetTimer();
+      else persist();
+    });
+  }
   $('focus-task').addEventListener('input', saveDraft);
   window.addEventListener('pagehide', saveDraft);
   setInterval(() => { if (startedAt !== null && secondsElapsed() >= total) completeTimer(); else renderTimer(); }, 250);
@@ -232,7 +260,18 @@
     }
   }
   renderGameCards('preview-games',gameInfo.slice(0,3)); renderGameCards('all-games',gameInfo);
+  function updateGameAccess() {
+    const unlocked = state.gamesUnlocked;
+    $('game-access').textContent = unlocked ? 'All five games are unlocked.' : 'Complete a full focus timer to unlock all five games.';
+    document.querySelectorAll('.game-card').forEach(card => {
+      card.disabled = !unlocked;
+      card.title = unlocked ? '' : 'Complete a focus timer to unlock';
+      card.querySelector('.game-arrow').textContent = unlocked ? '↗' : '🔒';
+    });
+  }
+  updateGameAccess();
   function openGame(id) {
+    if (!state.gamesUnlocked) return;
     pauseTimer(); currentGame = id; startGame(); $('game-dialog').showModal();
   }
   function startGame() {
