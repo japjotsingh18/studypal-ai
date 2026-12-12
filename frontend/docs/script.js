@@ -87,13 +87,13 @@
     }
     document.querySelectorAll('[data-mode]').forEach(btn => btn.classList.toggle('selected', btn.dataset.mode === mode));
   }
-  function pauseTimer() { if (startedAt !== null) { elapsed = secondsElapsed(); startedAt = null; saveDraft(); renderTimer(); } }
+  function pauseTimer() { if (startedAt !== null) { elapsed = secondsElapsed(); startedAt = null; saveDraft(); renderTimer(); updateGameAccess(); } }
   function saveSession(seconds) {
     if (mode !== 'focus' || seconds < 1 || state.sessions.some(s => s.id === activeSessionId)) return;
     state.sessions.unshift({ id: activeSessionId, seconds: Math.floor(seconds), task: $('focus-task').value.trim() || 'A little focused time', date: new Date().toISOString() });
     persist(); renderStats(); renderHistory();
   }
-  function resetTimer() { startedAt = null; elapsed = 0; total = modes[mode]; activeSessionId = uid(); saveDraft(); renderTimer(); }
+  function resetTimer() { startedAt = null; elapsed = 0; total = modes[mode]; activeSessionId = uid(); saveDraft(); renderTimer(); updateGameAccess(); }
   function completeTimer() {
     if (mode === 'focus') {
       state.gamesUnlocked = true;
@@ -105,7 +105,7 @@
   }
   $('start-timer').addEventListener('click', () => {
     if (startedAt !== null) pauseTimer();
-    else { startedAt = Date.now(); saveDraft(); renderTimer(); }
+    else { startedAt = Date.now(); saveDraft(); renderTimer(); updateGameAccess(); }
   });
   $('finish-timer').addEventListener('click', () => {
     const spent = secondsElapsed(); if (spent >= total) { completeTimer(); return; } saveSession(spent); resetTimer(); toast(mode === 'focus' ? 'Your focus session is saved. Every little bit counts.' : 'Break finished. Welcome back.');
@@ -260,19 +260,25 @@
     }
   }
   renderGameCards('preview-games',gameInfo.slice(0,3)); renderGameCards('all-games',gameInfo);
+  function gamesAvailable() {
+    return state.gamesUnlocked || (mode !== 'focus' && startedAt !== null && secondsElapsed() < total);
+  }
   function updateGameAccess() {
-    const unlocked = state.gamesUnlocked;
-    $('game-access').textContent = unlocked ? 'All five games are unlocked.' : 'Complete a full focus timer to unlock all five games.';
+    const unlocked = gamesAvailable();
+    $('break-games').hidden = !(mode !== 'focus' && startedAt !== null);
+    if (!unlocked && $('game-dialog').open) $('game-dialog').close();
+    $('game-access').textContent = state.gamesUnlocked ? 'All five games are unlocked.' : unlocked ? 'All five games are available during this break.' : 'Start a break to play, or complete a focus timer to keep the games unlocked.';
     document.querySelectorAll('.game-card').forEach(card => {
       card.disabled = !unlocked;
-      card.title = unlocked ? '' : 'Complete a focus timer to unlock';
+      card.title = unlocked ? '' : 'Start a break or complete a focus timer to play';
       card.querySelector('.game-arrow').textContent = unlocked ? '↗' : '🔒';
     });
   }
   updateGameAccess();
   function openGame(id) {
-    if (!state.gamesUnlocked) return;
-    pauseTimer(); currentGame = id; startGame(); $('game-dialog').showModal();
+    if (!gamesAvailable()) return;
+    if (mode === 'focus') pauseTimer();
+    currentGame = id; startGame(); $('game-dialog').showModal();
   }
   function startGame() {
     cleanupGame(); cleanupGame = () => {}; gameGeneration++;

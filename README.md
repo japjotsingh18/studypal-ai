@@ -8,7 +8,7 @@ A little space for big ideas. StudyPal is a cozy, responsive study dashboard wit
 
 - **Focus space:** independent focus, short break, and long break timers from 1 to 1,440 whole minutes, pause/resume, and a task intention.
 - **Session journal:** study history, a seven-day chart, daily statistics, streaks, and CSV export. Sessions and scores are saved in this browser’s local storage. Clearing site data removes them; data does not sync between devices. Timer progress survives refreshes and uses elapsed wall time when the tab is backgrounded.
-- **Break room:** Word Scramble, Memory Match, Brain Flash, Palindrome Play, and Emoji Echo. Completing a full focus countdown unlocks all five in this browser. Ending early or completing a break does not earn access. Opening a game pauses the study timer; returning to focus lets you resume it.
+- **Break room:** Word Scramble, Memory Match, Brain Flash, Palindrome Play, and Emoji Echo. Completing a full focus countdown unlocks all five in this browser. A running short or long break also grants temporary access to all five games. The break timer keeps counting down during play.
 - **AI study buddy:** connect a personal OpenRouter API key and a model ID, then chat directly within StudyPal. No app server or shared API key is required. Model availability, account credit, provider restrictions, and rates apply.
 - **Accessible UI:** keyboard controls, labeled inputs, native dialogs, visible focus states, responsive layouts, and reduced-motion support.
 
