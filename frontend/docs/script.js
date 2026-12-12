@@ -1,676 +1,305 @@
-// API Configuration - NO API KEY STORED HERE FOR SECURITY
-const API_BASE_URL = 'http://127.0.0.1:5001';
+'use strict';
+(() => {
+  const $ = id => document.getElementById(id);
+  const STORE = 'studypal.cozy.v1';
+  const modes = { focus: 25 * 60, short: 5 * 60, long: 15 * 60 };
+  const gameInfo = [
+    { id: 'scramble', name: 'Word Scramble', icon: 'Aa', color: 'sage', desc: 'A little wordplay to clear your head.', tag: 'WORDS · AT YOUR PACE', fresh: true },
+    { id: 'memory', name: 'Memory Match', icon: '▦', color: 'peach', desc: 'Find the pairs. Find your flow.', tag: 'MEMORY · 8 PAIRS', fresh: true },
+    { id: 'quiz', name: 'Brain Flash', icon: 'ϟ', color: 'lavender', desc: 'Small questions. Fresh connections.', tag: 'QUICK THINKING · 5 QUESTIONS' },
+    { id: 'palindrome', name: 'Palindrome Play', icon: '↔', color: 'sage', desc: 'Words that come full circle.', tag: 'WORDPLAY · AT YOUR PACE' },
+    { id: 'emoji', name: 'Emoji Echo', icon: '☺', color: 'peach', desc: 'Watch, remember, and repeat.', tag: 'PATTERNS · GROWING SEQUENCES' }
+  ];
+  let state = { sessions: [], best: {}, focusLength: 25, draft: null };
+  let storageAvailable = true;
+  try {
+    const saved = JSON.parse(localStorage.getItem(STORE) || 'null');
+    if (saved && typeof saved === 'object') {
+      state.sessions = Array.isArray(saved.sessions) ? saved.sessions.filter(s => s && typeof s.id === 'string' && Number.isFinite(s.seconds) && s.seconds > 0 && !Number.isNaN(Date.parse(s.date)) && typeof s.task === 'string') : [];
+      state.best = saved.best && typeof saved.best === 'object' ? saved.best : {};
+      state.focusLength = [15, 20, 25, 45, 60].includes(saved.focusLength) ? saved.focusLength : 25;
+      state.draft = saved.draft;
+    }
+  } catch { storageAvailable = false; }
+  function persist() {
+    try { localStorage.setItem(STORE, JSON.stringify(state)); }
+    catch { if (storageAvailable) toast('Browser storage is unavailable. Your progress will last for this visit only.'); storageAvailable = false; }
+  }
+  let toastTimeout;
+  function toast(message) {
+    $('toast').textContent = message; $('toast').hidden = false;
+    clearTimeout(toastTimeout); toastTimeout = setTimeout(() => { $('toast').hidden = true; }, 5000);
+  }
+  const dateKey = date => { const d = new Date(date); return `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`; };
+  const today = () => dateKey(new Date());
+  const minutes = seconds => Math.round(seconds / 60);
+  const durationLabel = seconds => seconds < 60 ? `${Math.floor(seconds)} sec` : `${minutes(seconds)} min`;
+  const uid = () => globalThis.crypto?.randomUUID?.() || `${Date.now()}-${Math.random()}`;
+  function navigate(view) {
+    if (!['focus', 'history', 'games', 'assistant'].includes(view)) view = 'focus';
+    document.querySelectorAll('.view').forEach(el => { el.hidden = el.id !== `view-${view}`; });
+    document.querySelectorAll('.nav-item').forEach(el => { el.classList.toggle('active', el.dataset.view === view); if (el.dataset.view === view) el.setAttribute('aria-current', 'page'); else el.removeAttribute('aria-current'); });
+    if (location.hash !== `#${view}`) history.replaceState(null, '', `#${view}`);
+    if (view === 'history') renderHistory();
+    window.scrollTo({ top: 0, behavior: 'instant' });
+  }
+  document.querySelectorAll('[data-view]').forEach(btn => btn.addEventListener('click', () => navigate(btn.dataset.view)));
+  window.addEventListener('hashchange', () => navigate(location.hash.slice(1)));
+  $('today-date').textContent = new Date().toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' });
 
-// Helper function to create authenticated headers
-// The backend will handle API key authentication internally
-function getAuthHeaders() {
-    return {
-        'Content-Type': 'application/json'
-    };
-}
+  // Wall-clock timing keeps the session accurate when the tab is in the background.
+  let mode = 'focus', total = state.focusLength * 60, elapsed = 0, startedAt = null;
+  let activeSessionId = uid();
+  $('focus-length').value = String(state.focusLength);
+  modes.focus = total;
+  const draft = state.draft;
+  if (draft && ['focus', 'short', 'long'].includes(draft.mode) && Number.isFinite(draft.total) && draft.total >= 60 && draft.total <= 3600 && Number.isFinite(draft.elapsed) && draft.elapsed >= 0 && draft.elapsed <= draft.total) {
+    mode = draft.mode; total = draft.total; elapsed = draft.elapsed;
+    startedAt = Number.isFinite(draft.startedAt) && draft.startedAt <= Date.now() ? draft.startedAt : null;
+    activeSessionId = typeof draft.id === 'string' ? draft.id : uid();
+    $('focus-task').value = typeof draft.task === 'string' ? draft.task.slice(0,120) : '';
+  }
+  function secondsElapsed() { return Math.min(total, elapsed + (startedAt === null ? 0 : Math.max(0, (Date.now() - startedAt) / 1000))); }
+  function saveDraft() {
+    state.draft = { id: activeSessionId, mode, total, elapsed, startedAt, task: $('focus-task').value };
+    persist();
+  }
+  function renderTimer() {
+    const spent = secondsElapsed();
+    const remaining = Math.max(0, Math.ceil(total - spent));
+    $('timer').textContent = `${String(Math.floor(remaining / 60)).padStart(2, '0')}:${String(remaining % 60).padStart(2, '0')}`;
+    $('timer-orbit').style.setProperty('--progress', `${spent / total * 360}deg`);
+    $('start-timer').textContent = startedAt !== null ? 'Ⅱ  Pause for a moment' : spent ? '▷  Keep going' : mode === 'focus' ? '▷  Let’s focus' : '▷  Take a breather';
+    $('timer-status').textContent = startedAt !== null ? (mode === 'focus' ? 'A little more focused' : 'Taking a breather') : spent ? 'On your own time' : 'Ready when you are';
+    $('timer-overline').textContent = mode === 'focus' ? 'LET’S GROW A LITTLE' : 'A LITTLE ROOM TO BREATHE';
+    $('timer-caption').textContent = mode === 'focus' ? 'a fresh start, just for you' : 'rest is productive, too';
+    $('finish-timer').hidden = spent < 1;
+    $('focus-length').disabled = spent > 0 || startedAt !== null;
+    document.querySelectorAll('[data-mode]').forEach(btn => btn.classList.toggle('selected', btn.dataset.mode === mode));
+  }
+  function pauseTimer() { if (startedAt !== null) { elapsed = secondsElapsed(); startedAt = null; saveDraft(); renderTimer(); } }
+  function saveSession(seconds) {
+    if (mode !== 'focus' || seconds < 1 || state.sessions.some(s => s.id === activeSessionId)) return;
+    state.sessions.unshift({ id: activeSessionId, seconds: Math.floor(seconds), task: $('focus-task').value.trim() || 'A little focused time', date: new Date().toISOString() });
+    persist(); renderStats(); renderHistory();
+  }
+  function resetTimer() { startedAt = null; elapsed = 0; total = modes[mode]; activeSessionId = uid(); saveDraft(); renderTimer(); }
+  function completeTimer() {
+    saveSession(total);
+    const wasFocus = mode === 'focus'; resetTimer();
+    toast(wasFocus ? 'A little win! Your session is saved. Make room for a break.' : 'Feeling refreshed? Your next little step is waiting.');
+  }
+  $('start-timer').addEventListener('click', () => {
+    if (startedAt !== null) pauseTimer();
+    else { startedAt = Date.now(); saveDraft(); renderTimer(); }
+  });
+  $('finish-timer').addEventListener('click', () => {
+    const spent = secondsElapsed(); saveSession(spent); resetTimer(); toast(mode === 'focus' ? 'Your focus session is saved. Every little bit counts.' : 'Break finished. Welcome back.');
+  });
+  let pendingReset = null;
+  function requestReset(action) {
+    if (secondsElapsed() >= 1) { pendingReset = action; $('confirm-dialog').showModal(); }
+    else action();
+  }
+  $('reset-timer').addEventListener('click', () => requestReset(resetTimer));
+  $('confirm-reset').addEventListener('click', () => { $('confirm-dialog').close(); if (pendingReset) pendingReset(); pendingReset = null; });
+  document.querySelectorAll('[data-mode]').forEach(btn => btn.addEventListener('click', () => {
+    if (mode === btn.dataset.mode) return;
+    requestReset(() => { mode = btn.dataset.mode; resetTimer(); });
+  }));
+  $('focus-length').addEventListener('change', () => { state.focusLength = Number($('focus-length').value); modes.focus = state.focusLength * 60; if (mode === 'focus') resetTimer(); persist(); });
+  $('focus-task').addEventListener('input', saveDraft);
+  window.addEventListener('pagehide', saveDraft);
+  setInterval(() => { if (startedAt !== null && secondsElapsed() >= total) completeTimer(); else renderTimer(); }, 250);
+  function renderStats() {
+    const sessionsToday = state.sessions.filter(s => dateKey(s.date) === today());
+    $('stat-time').textContent = durationLabel(sessionsToday.reduce((sum,s) => sum + s.seconds, 0));
+    $('stat-sessions').textContent = sessionsToday.length;
+    const dates = new Set(state.sessions.map(s => dateKey(s.date)));
+    let streak = 0; const cursor = new Date();
+    if (!dates.has(dateKey(cursor))) cursor.setDate(cursor.getDate() - 1);
+    while (dates.has(dateKey(cursor))) { streak++; cursor.setDate(cursor.getDate() - 1); }
+    $('stat-streak').textContent = `${streak} ${streak === 1 ? 'day' : 'days'}`;
+  }
+  function renderHistory() {
+    const chart = $('weekly-chart'); chart.replaceChildren();
+    const days = Array.from({ length: 7 }, (_, i) => { const d = new Date(); d.setDate(d.getDate() - (6 - i)); return { date: d, seconds: state.sessions.filter(s => dateKey(s.date) === dateKey(d)).reduce((sum,s) => sum + s.seconds, 0) }; });
+    const max = Math.max(60, ...days.map(d => d.seconds));
+    for (const day of days) {
+      const column = document.createElement('div'); column.className = `chart-day${dateKey(day.date) === today() ? ' today' : ''}`;
+      const value = document.createElement('span'); value.textContent = durationLabel(day.seconds);
+      const bar = document.createElement('div'); bar.className = 'chart-bar'; bar.style.height = `${Math.max(2, day.seconds / max * 145)}px`;
+      const label = document.createElement('span'); label.textContent = day.date.toLocaleDateString(undefined, { weekday: 'short' });
+      column.append(value, bar, label); chart.append(column);
+    }
+    $('history-total').textContent = `${state.sessions.length} SESSIONS · ${durationLabel(state.sessions.reduce((n,s) => n+s.seconds,0))} TOTAL`;
+    const list = $('session-list'); list.replaceChildren();
+    if (!state.sessions.length) { const empty = document.createElement('p'); empty.className = 'empty-state'; empty.textContent = 'Your story starts with one session. Settle in and give yourself a little focused time.'; list.append(empty); }
+    for (const session of state.sessions) {
+      const row = document.createElement('div'); row.className = 'session-row';
+      const icon = document.createElement('span'); icon.className = 'stat-icon sage'; icon.textContent = '✓';
+      const text = document.createElement('div'); const title = document.createElement('strong'); title.textContent = session.task;
+      const date = document.createElement('small'); date.textContent = new Date(session.date).toLocaleString(undefined, { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' });
+      const duration = document.createElement('span'); duration.textContent = durationLabel(session.seconds);
+      text.append(title,date); row.append(icon,text,duration); list.append(row);
+    }
+  }
+  $('export-history').addEventListener('click', () => {
+    if (!state.sessions.length) { toast('Finish your first session to start your journal.'); return; }
+    // Prefix spreadsheet formulas so exported task names remain plain text.
+    const csvCell = text => `"${String(text).replace(/^[=+@\-\t\r]/, "'$&").replace(/"/g, '""')}"`;
+    const rows = [['Date','Task','Seconds'], ...state.sessions.map(s => [s.date,s.task,s.seconds])];
+    const url = URL.createObjectURL(new Blob([rows.map(r => r.map(csvCell).join(',')).join('\r\n')], { type: 'text/csv;charset=utf-8' }));
+    const link = document.createElement('a'); link.href = url; link.download = 'studypal-sessions.csv'; link.click(); setTimeout(() => URL.revokeObjectURL(url),1000);
+  });
 
-let timer = {
-            seconds: 0,
-            interval: null,
-            isRunning: false
-        };
-
-        let stats = {
-            totalTime: 0,
-            sessions: 0
-        };
-
-        const motivationalMessages = [
-            "Stay focused! You're doing great! 🔥",
-            "Keep going! Every minute counts! ⚡",
-            "You're in the zone! 🎯",
-            "Focused and determined! 💪",
-            "Building those study habits! 📚",
-            "Almost there! Push through! 🚀"
-        ];
-
-        function updateTimer() {
-            timer.seconds++;
-            const minutes = Math.floor(timer.seconds / 60);
-            const seconds = timer.seconds % 60;
-            
-            document.getElementById('timerDisplay').textContent = 
-                `${minutes.toString().padStart(2, '0')}:${seconds.toString().padStart(2, '0')}`;
-            
-            // Update progress ring
-            const progressBar = document.getElementById('progressBar');
-            const circumference = 565.48;
-            const progress = (timer.seconds % 1200) / 1200; // 20 min cycles
-            const offset = circumference - (progress * circumference);
-            progressBar.style.strokeDashoffset = offset;
-            
-            // Update motivation text every 30 seconds
-            if (timer.seconds % 30 === 0) {
-                const randomMessage = motivationalMessages[Math.floor(Math.random() * motivationalMessages.length)];
-                document.getElementById('motivationText').textContent = randomMessage;
-            }
-            
-            // Check for game unlocks
-            checkGameUnlocks();
-            
-            // Add AI encouragement at intervals
-            if (timer.seconds % 300 === 0) { // Every 5 minutes
-                addAIMessage(`Great job! You've been focused for ${Math.floor(timer.seconds / 60)} minutes! 🌟`);
-            }
-        }
-
-        function toggleTimer() {
-            const startBtn = document.getElementById('startBtn');
-            const studySection = document.querySelector('.study-section');
-            
-            if (!timer.isRunning) {
-                // Reset unlock tracking flags when starting a new session
-                resetUnlockFlags();
-                
-                timer.interval = setInterval(updateTimer, 1000);
-                timer.isRunning = true;
-                startBtn.textContent = 'Pause Session';
-                startBtn.style.background = 'linear-gradient(45deg, #ff4757, #ff6b7a)';
-                document.getElementById('finishBtn').style.display = 'block';
-                
-                // Add session-active class for styling
-                studySection.classList.add('session-active');
-                
-                addAIMessage("Study session started! 🎯 Reach 20 minutes to unlock your first game - Palindrome Challenge! I'm here if you need any help. Let's make this productive! 💪");
-            } else {
-                clearInterval(timer.interval);
-                timer.isRunning = false;
-                startBtn.textContent = 'Resume Session';
-                startBtn.style.background = 'linear-gradient(45deg, #00f5ff, #39ff14)';
-                document.getElementById('finishBtn').style.display = 'none';
-                
-                // Remove session-active class
-                studySection.classList.remove('session-active');
-                
-                // Update stats
-                stats.totalTime += timer.seconds;
-                stats.sessions++;
-                updateStats();
-                
-                // Generate motivational message based on study time
-                const studyMinutes = Math.floor(timer.seconds / 60);
-                let message;
-                
-                if (studyMinutes === 0) {
-                    message = `Session paused after ${timer.seconds} seconds. 💪 Try to reach 20 minutes to unlock your first game!`;
-                } else if (studyMinutes < 20) {
-                    message = `Session paused! You studied for ${studyMinutes} minutes. 🎯 ${20 - studyMinutes} more minutes to unlock Palindrome Challenge!`;
-                } else if (studyMinutes < 40) {
-                    message = `Session paused! You studied for ${studyMinutes} minutes. Great work! 🎉 ${40 - studyMinutes} more minutes to unlock Brain Flash Quiz!`;
-                } else {
-                    message = `Session paused! You studied for ${studyMinutes} minutes. Excellent work! 🎉 All games unlocked!`;
-                }
-                
-                addAIMessage(message);
-            }
-        }
-
-        // Utility function to get total study time from backend
-async function getTotalStudyTime() {
+  // API credentials and chat intentionally live only inside this closure, never storage.
+  let apiKey = '', model = '', messages = [], chatBusy = false, requestController = null;
+  function openSettings() { $('api-key').value = ''; $('api-key').placeholder = apiKey ? 'Key connected — leave blank to keep it' : 'sk-or-…'; $('settings-status').textContent = ''; $('settings-dialog').showModal(); }
+  $('open-settings').addEventListener('click', openSettings);
+  $('chat-connect').addEventListener('click', openSettings);
+  function updateConnection() {
+    $('connection-label').textContent = apiKey ? 'Your AI is connected' : 'Connect your AI';
+    document.querySelector('.connection-dot').classList.toggle('connected', !!apiKey);
+    $('chat-connect').textContent = apiKey ? 'AI settings ↗' : 'Connect your AI ↗';
+  }
+  $('settings-form').addEventListener('submit', event => {
+    event.preventDefault();
+    const key = $('api-key').value.trim() || apiKey;
+    const selectedModel = $('ai-model').value.trim();
+    if (!key || key.length < 12) { $('settings-status').textContent = 'Enter your OpenRouter API key to continue.'; return; }
+    if (!/^[a-zA-Z0-9_.~:/-]+$/.test(selectedModel) || !selectedModel.includes('/')) { $('settings-status').textContent = 'Use a model ID from OpenRouter, such as openrouter/auto.'; return; }
+    if (requestController) requestController.abort();
+    apiKey = key; model = selectedModel; $('api-key').value = ''; updateConnection(); $('settings-dialog').close();
+    toast('AI settings saved for this tab. Your key is verified with your first message.');
+  });
+  $('disconnect-ai').addEventListener('click', () => {
+    if (requestController) requestController.abort(); apiKey = ''; model = ''; messages = []; $('api-key').value = ''; updateConnection(); clearChat(); $('settings-dialog').close(); toast('Disconnected. Your key and chat have been cleared.');
+  });
+  $('settings-dialog').addEventListener('close', () => { $('api-key').value = ''; });
+  const welcome = $('chat-messages').firstElementChild.cloneNode(true);
+  function clearChat() { if (requestController) requestController.abort(); messages = []; $('chat-messages').replaceChildren(welcome.cloneNode(true)); $('chat-status').textContent = ''; }
+  $('clear-chat').addEventListener('click', clearChat);
+  function addMessage(role, text) {
+    $('chat-messages').querySelector('.chat-welcome')?.remove();
+    const element = document.createElement('div'); element.className = `chat-message ${role}`;
+    const label = document.createElement('strong'); label.textContent = role === 'user' ? 'YOU' : 'YOUR STUDY BUDDY';
+    element.append(label, document.createTextNode(text)); $('chat-messages').append(element); $('chat-messages').scrollTop = $('chat-messages').scrollHeight;
+  }
+  $('chat-messages').addEventListener('click', event => { const chip = event.target.closest('[data-prompt]'); if (chip) { $('chat-input').value = chip.dataset.prompt; $('chat-input').focus(); } });
+  $('chat-form').addEventListener('submit', async event => {
+    event.preventDefault(); const text = $('chat-input').value.trim();
+    if (!text || chatBusy) return;
+    if (!apiKey) { openSettings(); return; }
+    chatBusy = true; $('send-chat').disabled = true; $('clear-chat').disabled = true;
+    $('chat-input').value = ''; addMessage('user',text); $('chat-status').textContent = 'Thinking it through…';
+    const controller = new AbortController(); requestController = controller;
+    const timeout = setTimeout(() => controller.abort(), 60000);
+    const nextMessages = [...messages, { role: 'user', content: text }].slice(-20);
     try {
-        const res = await fetch(`${API_BASE_URL}/api/get-sessions`, {
-            method: 'GET',
-            headers: getAuthHeaders()
-        });
-        const data = await res.json();
-        if (data.sessions) {
-            return data.sessions.reduce((sum, s) => sum + s.total_time, 0);
-        }
-        return 0;
+      const response = await fetch('https://openrouter.ai/api/v1/chat/completions', {
+        method: 'POST', headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' }, signal: controller.signal,
+        body: JSON.stringify({ model, messages: [{ role:'system',content:'You are StudyPal, a warm, concise study buddy. Help students understand concepts, plan realistic study sessions, and practice with questions. Guide their thinking and be clear about uncertainty.' }, ...nextMessages], max_tokens: 1200 })
+      });
+      if (!response.ok) {
+        const errors = { 401: 'That key wasn’t accepted. Check your OpenRouter key in AI settings.', 402:'Your OpenRouter account needs credits. Check your balance or select an available free model.', 403:'OpenRouter denied this request. Check your key permissions and model access.', 404:'That model isn’t available. Choose a current model ID in AI settings.', 429:'Your provider is receiving too many requests. Take a moment and try again.' };
+        throw new Error(errors[response.status] || `Your AI provider couldn’t complete this request (${response.status}). Please try again.`);
+      }
+      const data = await response.json(); const reply = data.choices?.[0]?.message?.content;
+      if (typeof reply !== 'string' || !reply.trim()) throw new Error('The model returned no text. Try another text model or rephrase your question.');
+      if (controller.signal.aborted) return;
+      messages = [...nextMessages,{ role:'assistant', content:reply }]; addMessage('assistant',reply); $('chat-status').textContent = '';
     } catch (error) {
-        console.error('Error fetching total study time:', error);
-        return 0;
+      $('chat-status').textContent = error.name === 'AbortError' ? 'Request stopped. You can try again when you’re ready.' : error instanceof TypeError ? 'Couldn’t reach OpenRouter. Check your connection and try again.' : error.message;
+      if (!$('chat-input').value) $('chat-input').value = text;
+    } finally { clearTimeout(timeout); chatBusy = false; requestController = null; $('send-chat').disabled = false; $('clear-chat').disabled = false; }
+  });
+  $('chat-input').addEventListener('keydown', event => { if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) { event.preventDefault(); $('chat-form').requestSubmit(); } });
+
+  // A single cleanup boundary prevents old game callbacks affecting a new round.
+  let currentGame = '', cleanupGame = () => {}, gameGeneration = 0;
+  function gameButton(label, handler, className = 'secondary') { const btn = document.createElement('button'); btn.textContent = label; btn.className = className; btn.addEventListener('click',handler); return btn; }
+  function setBest(score, lowerIsBetter = false) {
+    const old = Number(state.best[currentGame]);
+    if (!Number.isFinite(old) || (lowerIsBetter ? score < old : score > old)) { state.best[currentGame] = score; persist(); }
+    $('game-best').textContent = `Personal best: ${state.best[currentGame] ?? '—'}${currentGame === 'memory' ? ' moves' : ''}`;
+  }
+  function renderGameCards(id, items) {
+    for (const game of items) {
+      const card = document.createElement('button'); card.className = 'game-card'; card.dataset.game = game.id;
+      card.innerHTML = `<span class="game-icon ${game.color}" aria-hidden="true">${game.icon}</span>${game.fresh ? '<span class="new-label">NEW</span>' : ''}<h3>${game.name}</h3><p>${game.desc}</p><span class="game-tag">${game.tag}</span><span class="game-arrow" aria-hidden="true">↗</span>`;
+      card.addEventListener('click',() => openGame(game.id)); $(id).append(card);
     }
-}
-
-// Check and update game unlock status
-async function checkGameUnlocks() {
-    // Use current session time instead of total database time
-    const currentSessionMinutes = Math.floor(timer.seconds / 60);
-
-    const unlockMsg = document.getElementById('unlockMessage');
-    const game1 = document.getElementById('game1');
-    const game2 = document.getElementById('game2');
-    const game3 = document.getElementById('game3');
-
-    // Show unlock message if any game should be unlocked
-    if (currentSessionMinutes >= 20) {
-        unlockMsg.style.display = 'block';
-    } else {
-        unlockMsg.style.display = 'none';
-    }
-
-    // Game 1 - Palindrome Challenge (20 minutes)
-    if (currentSessionMinutes >= 20) {
-        game1.classList.remove('locked');
-        game1.classList.add('unlocked');
-        // Add celebration animation if just unlocked
-        if (!game1.dataset.wasUnlocked) {
-            showGameUnlockCelebration('Palindrome Challenge');
-            game1.dataset.wasUnlocked = 'true';
-        }
-    } else {
-        game1.classList.add('locked');
-        game1.classList.remove('unlocked');
-    }
-
-    // Game 2 & 3 - Brain Flash Quiz & Emoji Puzzle (40 minutes)
-    if (currentSessionMinutes >= 40) {
-        game2.classList.remove('locked');
-        game2.classList.add('unlocked');
-        game3.classList.remove('locked');
-        game3.classList.add('unlocked');
-        
-        // Add celebration animation if just unlocked
-        if (!game2.dataset.wasUnlocked) {
-            showGameUnlockCelebration('Brain Flash Quiz & Emoji Puzzle');
-            game2.dataset.wasUnlocked = 'true';
-            game3.dataset.wasUnlocked = 'true';
-        }
-    } else {
-        game2.classList.add('locked');
-        game2.classList.remove('unlocked');
-        game3.classList.add('locked');
-        game3.classList.remove('unlocked');
-    }
-
-    // Update progress indicators
-    updateUnlockProgress(currentSessionMinutes);
-}
-
-// Show celebration when games are unlocked
-function showGameUnlockCelebration(gameName) {
-    // Create a temporary celebration message
-    const celebration = document.createElement('div');
-    celebration.className = 'unlock-celebration-popup';
-    celebration.innerHTML = `
-        <div class="celebration-content">
-            <h3>🎉 Congratulations!</h3>
-            <p>You've unlocked: <strong>${gameName}</strong></p>
-            <p>You've earned a break!</p>
-        </div>
-    `;
-    
-    document.body.appendChild(celebration);
-    
-    // Remove after 4 seconds
-    setTimeout(() => {
-        celebration.remove();
-    }, 4000);
-}
-
-// Update progress indicators for locked games
-function updateUnlockProgress(currentMinutes) {
-    const game1 = document.getElementById('game1');
-    const game2 = document.getElementById('game2');
-    const game3 = document.getElementById('game3');
-
-    // Update Game 1 progress (Palindrome - 20 min requirement)
-    if (currentMinutes < 20) {
-        const progress = (currentMinutes / 20) * 100;
-        updateGameProgress(game1, progress, 20 - currentMinutes);
-    }
-
-    // Update Game 2 & 3 progress (Quiz & Emoji - 40 min requirement)
-    if (currentMinutes < 40) {
-        const progress = (currentMinutes / 40) * 100;
-        updateGameProgress(game2, progress, 40 - currentMinutes);
-        updateGameProgress(game3, progress, 40 - currentMinutes);
-    }
-}
-
-// Helper function to update individual game progress
-function updateGameProgress(gameElement, progress, remaining) {
-    let progressBar = gameElement.querySelector('.progress-indicator');
-    if (!progressBar) {
-        progressBar = document.createElement('div');
-        progressBar.className = 'progress-indicator';
-        progressBar.innerHTML = `
-            <div class="progress-bar-mini">
-                <div class="progress-fill"></div>
-            </div>
-            <div class="progress-text">${remaining} min remaining</div>
-        `;
-        gameElement.appendChild(progressBar);
-    }
-    
-    const progressFill = progressBar.querySelector('.progress-fill');
-    const progressText = progressBar.querySelector('.progress-text');
-    
-    if (progressFill) {
-        progressFill.style.width = `${Math.min(progress, 100)}%`;
-    }
-    if (progressText) {
-        progressText.textContent = `${remaining} min remaining`;
-    }
-}
-
-// Enhanced playGame function to check unlock status
-function playGame(gameType) {
-    const gameElement = document.getElementById(`game${gameType === 'palindrome' ? '1' : gameType === 'quiz' ? '2' : '3'}`);
-    
-    if (gameElement && gameElement.classList.contains('locked')) {
-        showToast('🔒 This game is still locked! Study more to unlock it.');
-        return;
-    }
-    
-    // Game is unlocked, show the game content
-    switch (gameType) {
-        case 'palindrome':
-            addAIMessage("🎮 Opening Palindrome Challenge! Test your word skills and take a well-deserved break! 🧠");
-            // Open the palindrome game
-            if (typeof openPalindromeGame === 'function') {
-                openPalindromeGame();
-            }
-            break;
-        case 'quiz':
-            addAIMessage("🧠 Opening Brain Flash Quiz! Quick thinking and fast reflexes - let's test your mental agility!");
-            // Open the brain flash quiz
-            if (typeof openBrainFlashQuiz === 'function') {
-                openBrainFlashQuiz();
-            }
-            break;
-        case 'emoji':
-            addAIMessage("🧩 Opening Emoji Puzzle! Test your memory with this fun sequence game - can you remember the pattern?");
-            // Open the emoji puzzle game
-            if (typeof openEmojiPuzzle === 'function') {
-                openEmojiPuzzle();
-            }
-            break;
-    }
-}
-
-// Enhanced showToast function
-function showToast(message) {
-    const toast = document.getElementById('toast');
-    if (toast) {
-        toast.textContent = message;
-        toast.classList.add('show');
-        setTimeout(() => toast.classList.remove('show'), 3000);
-    } else {
-        // Create toast if it doesn't exist
-        const newToast = document.createElement('div');
-        newToast.id = 'toast';
-        newToast.className = 'toast show';
-        newToast.textContent = message;
-        document.body.appendChild(newToast);
-        
-        setTimeout(() => {
-            newToast.classList.remove('show');
-        }, 3000);
-    }
-}
-
-// Add event listener when DOM is loaded
-window.addEventListener('DOMContentLoaded', () => {
-    checkGameUnlocks(); // Check unlock status on page load
-    
-    // Check unlocks periodically (every 30 seconds)
-    setInterval(checkGameUnlocks, 30000);
-});
-
-        function updateStats() {
-            document.getElementById('totalTime').textContent = `${Math.floor(stats.totalTime / 60)}m`;
-            document.getElementById('sessionsCount').textContent = stats.sessions;
-        }
-
-        /* DISABLED - Using better sendMessage function from HTML file
-        function sendMessage() {
-            const input = document.getElementById('chatInput');
-            const message = input.value.trim();
-            
-            if (message) {
-                addUserMessage(message);
-                input.value = '';
-                
-                // Simulate AI response
-                // Send message to backend for AI response
-fetch(`${API_BASE_URL}/api/chat`, {
-    method: 'POST',
-    headers: getAuthHeaders(),
-    body: JSON.stringify({ message })
-})
-.then(response => {
-    if (response.status === 429) {
-        // Rate limit exceeded
-        return response.json().then(data => {
-            throw new Error(`Rate limit exceeded: ${data.error}`);
-        });
-    }
-    return response.json();
-})
-.then(data => {
-    if (data.reply) {
-        addAIMessageTypingEffect(data.reply);
-    } else {
-        addAIMessage("Oops! Something went wrong. 😓");
-    }
-})
-.catch(error => {
-    console.error('Error:', error);
-    if (error.message.includes('Rate limit exceeded')) {
-        addAIMessage("⏰ Please wait a moment before sending another message. Rate limit reached!");
-    } else {
-        addAIMessage("Error connecting to StudyPal AI backend. 🛠️");
-    }
-});
-
-            }
-        }
-        */
-
-        // Simple addAIMessage function for script.js compatibility
-        function addAIMessage(message) {
-            const chatMessages = document.getElementById('chatMessages');
-            if (chatMessages) {
-                const messageDiv = document.createElement('div');
-                messageDiv.className = 'message ai-message';
-                
-                const currentTime = new Date().toLocaleTimeString([], {hour: '2-digit', minute:'2-digit'});
-                messageDiv.innerHTML = `
-                    <div>${message}</div>
-                    <div class="message-time">${currentTime}</div>
-                `;
-                
-                chatMessages.appendChild(messageDiv);
-                chatMessages.scrollTop = chatMessages.scrollHeight;
-            }
-        }
-
-        function addAIMessageTypingEffect(text) {
-            const chatMessages = document.getElementById('chatMessages');
-            const messageDiv = document.createElement('div');
-            messageDiv.className = 'message ai-message';
-            chatMessages.appendChild(messageDiv);
-        
-            let i = 0;
-            const interval = setInterval(() => {
-                if (i < text.length) {
-                    messageDiv.textContent += text[i];
-                    i++;
-                    chatMessages.scrollTop = chatMessages.scrollHeight;
-                } else {
-                    clearInterval(interval);
-                }
-            }, 20); // typing speed
-        }
-
-function finishSession() {
-    showCustomModal();
-}
-
-function showCustomModal() {
-    document.getElementById('customModal').style.display = 'flex';
-}
-
-function closeCustomModal() {
-    document.getElementById('customModal').style.display = 'none';
-}
-
-async function confirmFinishSession() {
-    // Close the modal first
-    closeCustomModal();
-    
-    // Stop the timer if running
-    if (timer.isRunning) {
-        timer.isRunning = false;
-        clearInterval(timer.interval);
-    }
-    
-    // Save current session data to backend before resetting
-    if (timer.seconds > 0) {
-        try {
-            const sessionData = {
-                totalTime: timer.seconds,
-                sessionCount: stats.sessions
-            };
-            
-            const response = await fetch(`${API_BASE_URL}/api/save-session`, {
-                method: 'POST',
-                headers: getAuthHeaders(),
-                body: JSON.stringify(sessionData)
-            });
-            
-            if (response.ok) {
-                console.log('Session saved successfully');
-            } else {
-                console.error('Failed to save session');
-            }
-        } catch (error) {
-            console.error('Error saving session:', error);
-        }
-    }
-    
-    // Reset localStorage values
-    localStorage.setItem('totalTime', '0');
-    localStorage.setItem('sessionCount', '0');
-    localStorage.setItem('palindromeUnlocked', 'false');
-    localStorage.setItem('brainQuizUnlocked', 'false');
-    localStorage.setItem('emojiPuzzleUnlocked', 'false');
-    
-    // Clear any celebration flags
-    localStorage.removeItem('game1Unlocked');
-    localStorage.removeItem('game2Unlocked');
-    localStorage.removeItem('game3Unlocked');
-    localStorage.removeItem('celebrationShown');
-    
-    // Reset UI elements
-    const startBtn = document.getElementById('startBtn');
-    const studySection = document.querySelector('.study-section');
-    
-    startBtn.textContent = 'Start Study Session';
-    startBtn.style.background = 'linear-gradient(45deg, #00f5ff, #39ff14)';
-    document.getElementById('finishBtn').style.display = 'none';
-    document.getElementById('timerDisplay').textContent = '00:00';
-    
-    // Remove session-active class
-    studySection.classList.remove('session-active');
-    
-    // Reset timer
-    timer.seconds = 0;
-    timer.isRunning = false;
-    
-    // Reset progress bar
-    const progressBar = document.getElementById('progressBar');
-    if (progressBar) {
-        progressBar.style.strokeDashoffset = 565.48;
-    }
-    
-    // Lock all games and reset flags
-    resetUnlockFlags();
-    
-    // Hide unlock message
-    const unlockMessage = document.getElementById('unlockMessage');
-    if (unlockMessage) {
-        unlockMessage.style.display = 'none';
-    }
-    
-    // Generate motivational completion message based on study time
-    const studyMinutes = Math.floor(timer.seconds / 60);
-    let completionMessage;
-    
-    if (studyMinutes === 0) {
-        completionMessage = "Session ended. 🎯 Next time, try to reach 20 minutes to unlock your first game!";
-        showToast('Session ended. Try for 20 minutes next time to unlock games!');
-    } else if (studyMinutes < 20) {
-        completionMessage = `🎉 Session completed! You studied for ${studyMinutes} minutes. 🎯 Just ${20 - studyMinutes} more minutes next time to unlock Palindrome Challenge!`;
-        showToast(`Session saved! ${studyMinutes} minutes recorded. ${20 - studyMinutes} more to unlock games!`);
-    } else if (studyMinutes < 40) {
-        completionMessage = `🎉 Session completed and saved! You studied for ${studyMinutes} minutes and unlocked Palindrome Challenge! 🎯 ${40 - studyMinutes} more minutes to unlock all games!`;
-        showToast(`Great work! ${studyMinutes} minutes recorded and Palindrome Challenge unlocked!`);
-    } else {
-        completionMessage = `🎉 Session completed and saved! Amazing work - ${studyMinutes} minutes of focused study! All games unlocked! 🏆`;
-        showToast(`Excellent! ${studyMinutes} minutes recorded and all games unlocked!`);
-    }
-    
-    // Add AI message
-    addAIMessage(completionMessage);
-    
-    // Refresh history if it's currently visible
-    if (typeof refreshHistoryIfVisible === 'function') {
-        setTimeout(() => {
-            refreshHistoryIfVisible();
-        }, 500); // Small delay to ensure session is saved
-    }
-    
-    console.log('Session finished, saved, and reset');
-}
-
-function lockAllGames() {
-    const games = [
-        document.getElementById('game1'),
-        document.getElementById('game2'), 
-        document.getElementById('game3')
-    ];
-    
-    games.forEach(game => {
-        if (game) {
-            game.classList.remove('unlocked');
-            game.classList.add('locked');
-        }
-    });
-}
-
-// Reset unlock tracking flags for a fresh session
-function resetUnlockFlags() {
-    const games = [
-        document.getElementById('game1'),
-        document.getElementById('game2'), 
-        document.getElementById('game3')
-    ];
-    
-    games.forEach(game => {
-        if (game) {
-            // Remove unlock tracking flags
-            delete game.dataset.wasUnlocked;
-            
-            // Lock all games at start
-            game.classList.remove('unlocked');
-            game.classList.add('locked');
-            
-            // Remove any existing progress indicators
-            const progressIndicator = game.querySelector('.progress-indicator');
-            if (progressIndicator) {
-                progressIndicator.remove();
-            }
-        }
-    });
-    
-    // Hide unlock message
-    const unlockMessage = document.getElementById('unlockMessage');
-    if (unlockMessage) {
-        unlockMessage.style.display = 'none';
-    }
-    
-    console.log('Unlock flags reset for new session');
-}
-
-async function saveSessionToBackend(totalTime, sessionCount) {
-    try {
-        const sessionData = { totalTime, sessionCount };
-        const response = await fetch(`${API_BASE_URL}/api/save-session`, {
-            method: 'POST',
-            headers: getAuthHeaders(),
-            body: JSON.stringify(sessionData)
-        });
-        if (response.ok) {
-            console.log('Session saved successfully');
-        } else {
-            console.error('Failed to save session');
-        }
-    } catch (error) {
-        console.error('Error saving session:', error);
-    }
-}
-
-// TEMPORARY FUNCTION FOR TESTING - Remove this after testing
-function testPalindromeGame() {
-    console.log('Testing palindrome game...');
-    
-    // Temporarily unlock the game
-    const game1 = document.getElementById('game1');
-    if (game1) {
-        game1.classList.remove('locked');
-        game1.classList.add('unlocked');
-    }
-    
-    // Show unlock message
-    const unlockMsg = document.getElementById('unlockMessage');
-    if (unlockMsg) {
-        unlockMsg.style.display = 'block';
-    }
-    
-    // Add AI message
-    addAIMessage("🧪 Testing mode: Palindrome Challenge unlocked for testing! Click the palindrome card to test the game.");
-    
-    // Show toast notification
-    showToast('🧪 Test mode: Palindrome game unlocked!');
-}
-
-// TEMPORARY FUNCTION FOR TESTING BRAIN FLASH QUIZ - Remove this after testing
-function testBrainFlashQuiz() {
-    console.log('Testing Brain Flash Quiz...');
-    
-    // Temporarily unlock the quiz game
-    const game2 = document.getElementById('game2');
-    if (game2) {
-        game2.classList.remove('locked');
-        game2.classList.add('unlocked');
-    }
-    
-    // Show unlock message
-    const unlockMsg = document.getElementById('unlockMessage');
-    if (unlockMsg) {
-        unlockMsg.style.display = 'block';
-    }
-    
-    // Add AI message
-    addAIMessage("🧪 Testing mode: Brain Flash Quiz unlocked for testing! Click the quiz card to test the game.");
-    
-    // Show toast notification
-    showToast('🧪 Test mode: Brain Flash Quiz unlocked!');
-    
-    // Automatically open the quiz for immediate testing
-    setTimeout(() => {
-        if (typeof openBrainFlashQuiz === 'function') {
-            openBrainFlashQuiz();
-        }
-    }, 1000);
-}
-
-// TEMPORARY FUNCTION FOR TESTING EMOJI PUZZLE - Remove this after testing
-function testEmojiPuzzle() {
-    console.log('Testing Emoji Puzzle...');
-    
-    // Temporarily unlock the emoji game
-    const game3 = document.getElementById('game3');
-    if (game3) {
-        game3.classList.remove('locked');
-        game3.classList.add('unlocked');
-    }
-    
-    // Show unlock message
-    const unlockMsg = document.getElementById('unlockMessage');
-    if (unlockMsg) {
-        unlockMsg.style.display = 'block';
-    }
-    
-    // Add AI message
-    addAIMessage("🧪 Testing mode: Emoji Puzzle unlocked for testing! Click the emoji card to test the memory game.");
-    
-    // Show toast notification
-    showToast('🧪 Test mode: Emoji Puzzle unlocked!');
-    
-    // Automatically open the emoji puzzle for immediate testing
-    setTimeout(() => {
-        if (typeof openEmojiPuzzle === 'function') {
-            openEmojiPuzzle();
-        }
-    }, 1000);
-}
-
+  }
+  renderGameCards('preview-games',gameInfo.slice(0,3)); renderGameCards('all-games',gameInfo);
+  function openGame(id) {
+    pauseTimer(); currentGame = id; startGame(); $('game-dialog').showModal();
+  }
+  function startGame() {
+    cleanupGame(); cleanupGame = () => {}; gameGeneration++;
+    const game = gameInfo.find(g => g.id === currentGame);
+    $('game-title').textContent = game.name; $('game-description').textContent = game.desc; $('game-content').replaceChildren();
+    $('game-best').textContent = `Personal best: ${state.best[currentGame] ?? '—'}${currentGame === 'memory' ? ' moves' : ''}`;
+    ({ scramble: scrambleGame, memory: memoryGame, quiz: quizGame, palindrome: palindromeGame, emoji: emojiGame })[currentGame]();
+  }
+  $('restart-game').addEventListener('click',startGame);
+  $('game-dialog').addEventListener('close', () => { cleanupGame(); gameGeneration++; });
+  function makeFeedback() { const p = document.createElement('p'); p.className = 'game-feedback'; p.setAttribute('role','status'); $('game-content').append(p); return p; }
+  function shuffle(items) { const a = [...items]; for (let i = a.length-1; i>0; i--) { const j = Math.floor(Math.random()*(i+1)); [a[i],a[j]] = [a[j],a[i]]; } return a; }
+  function scrambleGame() {
+    const words = shuffle([{word:'GARDEN',hint:'A place where things grow'},{word:'PENCIL',hint:'A trusty tool for your notes'},{word:'CURIOUS',hint:'Always wanting to learn more'},{word:'PLANET',hint:'A world orbiting a star'},{word:'CHAPTER',hint:'One part of a book'},{word:'BALANCE',hint:'A little work, a little rest'},{word:'BREATHE',hint:'Slow down and do this'},{word:'JOURNEY',hint:'Every small step is part of one'},{word:'COFFEE',hint:'A familiar study companion'},{word:'LEARN',hint:'Discover something new'}]);
+    let index=0,score=0;
+    const prompt=document.createElement('div'); prompt.className='game-prompt';
+    const hint=document.createElement('p'); const form=document.createElement('form'); form.className='game-form';
+    const input=document.createElement('input'); input.setAttribute('aria-label','Unscrambled word'); input.placeholder='Your word…'; input.autocomplete='off';
+    const check=document.createElement('button'); check.className='primary'; check.textContent='Check';
+    form.append(input,check); $('game-content').append(prompt,hint,form); const feedback=makeFeedback();
+    function next() { let scrambled=shuffle(words[index].word.split('')).join(''); if (scrambled===words[index].word) scrambled=scrambled.slice(1)+scrambled[0]; prompt.textContent=scrambled; hint.textContent=words[index].hint; input.value=''; }
+    form.addEventListener('submit',e=>{ e.preventDefault(); if(input.value.trim().toUpperCase()!==words[index].word){feedback.textContent='Almost! Try another arrangement.';return;} score++; setBest(score); index++; if(index===words.length){feedback.textContent=`You found all ${score} words. A lovely little win!`; input.disabled=true; check.disabled=true;}else{feedback.textContent=`Nice work! ${score} words found.`;next();} }); next();
+  }
+  function memoryGame() {
+    const deck=shuffle(['🌿','☀️','🍄','🌷','☕','📚','🍋','🦋'].flatMap(x=>[x,x]));
+    const board=document.createElement('div'); board.className='memory-board'; const score=document.createElement('p'); score.className='game-score'; $('game-content').append(score,board); const feedback=makeFeedback();
+    let first=null,locked=false,moves=0,pairs=0,timeout;
+    score.textContent='0 moves · 0 of 8 pairs';
+    deck.forEach((symbol,i)=>{const btn=gameButton('✧',()=>{
+      if(locked || btn===first || btn.classList.contains('matched'))return;
+      btn.textContent=symbol;btn.setAttribute('aria-label',`Card ${i+1}: ${symbol}`);
+      if(!first){first=btn;return;} moves++; const previous=first;first=null;
+      if(previous.dataset.symbol===symbol){previous.classList.add('matched');btn.classList.add('matched');pairs++;previous.disabled=true;btn.disabled=true;if(pairs===8){setBest(moves,true);feedback.textContent='All paired up! A little reset for your mind.';}}
+      else{locked=true;timeout=setTimeout(()=>{previous.textContent='✧';btn.textContent='✧';previous.setAttribute('aria-label',`Card ${Number(previous.dataset.index)+1}, face down`);btn.setAttribute('aria-label',`Card ${i+1}, face down`);locked=false;},850);}
+      score.textContent=`${moves} moves · ${pairs} of 8 pairs`;
+    },'');btn.dataset.symbol=symbol;btn.dataset.index=i;btn.setAttribute('aria-label',`Card ${i+1}, face down`);board.append(btn);});cleanupGame=()=>clearTimeout(timeout);
+  }
+  function quizGame() {
+    const questions=shuffle([
+      {q:'What is 12 × 8?',a:['86','96','108','112'],correct:1}, {q:'Which number comes next: 2, 4, 8, 16, …?',a:['18','24','32','64'],correct:2},
+      {q:'A square has a perimeter of 36. What is its area?',a:['36','72','81','144'],correct:2}, {q:'Which is the only even prime number?',a:['0','2','4','6'],correct:1},
+      {q:'What is 15% of 200?',a:['15','20','30','45'],correct:2}, {q:'If all roses are flowers, are all flowers roses?',a:['Yes','No','Only red flowers','Only in spring'],correct:1},
+      {q:'What is the next letter: A, C, E, G, …?',a:['H','I','J','K'],correct:1}, {q:'How many minutes are in 2.5 hours?',a:['125','130','150','250'],correct:2},
+      {q:'A book costs $12 after a 25% discount. Original price?',a:['$15','$16','$18','$20'],correct:1}, {q:'Which fraction is largest?',a:['1/2','2/3','3/5','5/8'],correct:1}
+    ]).slice(0,5);let index=0,points=0;
+    const status=document.createElement('p');status.className='game-score';const question=document.createElement('h3');const choices=document.createElement('div');choices.className='game-choices';$('game-content').append(status,question,choices);const feedback=makeFeedback();
+    function show(){const q=questions[index];status.textContent=`Question ${index+1} of 5 · ${points} correct`;question.textContent=q.q;choices.replaceChildren();feedback.replaceChildren();q.a.forEach((a,i)=>choices.append(gameButton(a,()=>{Array.from(choices.children).forEach(b=>{b.disabled=true;});if(i===q.correct){points++;feedback.textContent='That’s it! A little spark of clarity.';}else feedback.textContent=`A new little fact: the answer is ${q.a[q.correct]}.`;feedback.append(document.createElement('br'),gameButton(index===4?'See results →':'Next question →',()=>{index++;if(index===5){setBest(points);question.textContent=`${points} out of 5. Keep that curiosity.`;choices.replaceChildren();feedback.replaceChildren();status.textContent='A little brain break, complete.';}else show();},'text-button'));})));}show();
+  }
+  function palindromeGame() {
+    const intro=document.createElement('p');intro.textContent='Try a word or phrase that reads the same forward and backward. Each unique palindrome earns a point. At least 3 letters, please.';
+    const form=document.createElement('form');form.className='game-form';const input=document.createElement('input');input.placeholder='e.g. racecar';input.maxLength=120;input.setAttribute('aria-label','Word or phrase');input.autocomplete='off';const btn=document.createElement('button');btn.textContent='Check';btn.className='primary';form.append(input,btn);$('game-content').append(intro,form);const feedback=makeFeedback();const found=new Set();
+    form.addEventListener('submit',e=>{e.preventDefault();const word=input.value.toLowerCase().replace(/[^a-z]/g,'');if(word.length<3){feedback.textContent='Try a word with at least 3 letters.';return;}if(word!==word.split('').reverse().join('')){feedback.textContent='Not quite a palindrome. Think of level, radar, or something new.';return;}if(found.has(word)){feedback.textContent='You found that one already. What else comes to mind?';return;}found.add(word);setBest(found.size);feedback.textContent=`A perfect little reflection! ${found.size} unique ${found.size===1?'palindrome':'palindromes'} found.`;input.value='';input.focus();});
+  }
+  function emojiGame() {
+    const symbols=['🌿','☀️','🌷','☕','🍋','🦋'];let sequence=[],position=0,accepting=false,timers=[];
+    const status=document.createElement('p');status.className='game-score';const board=document.createElement('div');board.className='sequence-board';$('game-content').append(status,board);const feedback=makeFeedback();
+    const buttons=symbols.map((symbol,i)=>{const btn=gameButton(symbol,()=>{
+      if(!accepting)return;
+      if(i!==sequence[position]){accepting=false;buttons.forEach(b=>{b.disabled=true;});const completed=sequence.length-1;setBest(completed);feedback.textContent=`A good little try! You completed ${completed} ${completed===1?'round':'rounds'}. Start again when you’re ready.`;return;}
+      position++;if(position===sequence.length){accepting=false;buttons.forEach(b=>{b.disabled=true;});setBest(sequence.length);feedback.textContent='You got it. Let’s grow the pattern.';timers.push(setTimeout(nextRound,1000));}
+    },'');btn.setAttribute('aria-label',['Leaf','Sun','Flower','Coffee','Lemon','Butterfly'][i]);board.append(btn);return btn;});
+    function nextRound(){sequence.push(Math.floor(Math.random()*6));position=0;accepting=false;buttons.forEach(b=>{b.disabled=true;});status.textContent=`Round ${sequence.length} · Watch the pattern`;feedback.textContent='Watch closely…';sequence.forEach((i,n)=>{timers.push(setTimeout(()=>buttons[i].classList.add('lit'),n*800+500));timers.push(setTimeout(()=>buttons[i].classList.remove('lit'),n*800+1050));});timers.push(setTimeout(()=>{accepting=true;buttons.forEach(b=>{b.disabled=false;});feedback.textContent='Your turn. Repeat the pattern.';},sequence.length*800+500));}
+    cleanupGame=()=>timers.forEach(clearTimeout);nextRound();
+  }
+  document.querySelectorAll('[data-close]').forEach(btn=>btn.addEventListener('click',()=>$(btn.dataset.close).close()));
+  navigate(location.hash.slice(1));renderStats();renderHistory();renderTimer();updateConnection();
+  if (startedAt !== null && secondsElapsed() >= total) completeTimer();
+  if (!storageAvailable) toast('Browser storage is unavailable. Progress will last for this visit only.');
+})();

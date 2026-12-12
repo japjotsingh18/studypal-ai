@@ -36,15 +36,14 @@ CORS(app,
 
 # Get the OpenRouter API key
 OPENROUTER_API_KEY = os.getenv("OPENROUTER_API_KEY")
-print("DEBUG KEY:", OPENROUTER_API_KEY)  # For debug, should NOT be None
+
 
 # Generate or get API key for authentication
 API_SECRET_KEY = os.getenv("API_SECRET_KEY")
 if not API_SECRET_KEY:
     # Generate a secure random key if not set in .env
     API_SECRET_KEY = secrets.token_urlsafe(32)
-    print(f"⚠️  GENERATED API KEY: {API_SECRET_KEY}")
-    print("⚠️  Add this to your .env file: API_SECRET_KEY=" + API_SECRET_KEY)
+    print("API_SECRET_KEY is unset; using a temporary key for this process.")
 else:
     print("✅ API Secret Key loaded from .env")
 
@@ -144,7 +143,7 @@ def chat():
         )
 
         data = response.json()
-        print("DEBUG Response JSON:", data)
+
 
         if "choices" not in data:
             return jsonify({"error": f"OpenRouter response missing 'choices': {data}"}), 500
