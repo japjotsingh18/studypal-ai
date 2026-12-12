@@ -184,8 +184,47 @@
   });
 
   // API credentials and chat intentionally live only inside this closure, never storage.
+  const providers = {
+    openrouter: {name:'OpenRouter', base:'https://openrouter.ai/api/v1', model:'openrouter/auto', keys:'https://openrouter.ai/settings/keys', models:'https://openrouter.ai/models'},
+    openai: {name:'OpenAI', base:'https://api.openai.com/v1', model:'gpt-4o-mini', keys:'https://platform.openai.com/api-keys', models:'https://platform.openai.com/docs/models'},
+    claude: {name:'Claude', base:'https://api.anthropic.com/v1', model:'claude-sonnet-4-5', keys:'https://platform.claude.com/settings/keys', models:'https://platform.claude.com/docs/en/about-claude/models/overview'}
+  };
+  let provider = 'openrouter';
+  function providerHeaders(id, key) {
+    return id === 'claude'
+      ? {'x-api-key':key, 'anthropic-version':'2023-06-01', 'anthropic-dangerous-direct-browser-access':'true', 'Content-Type':'application/json'}
+      : {Authorization:'Bearer '+key, 'Content-Type':'application/json'};
+  }
+  function providerFields() {
+    const id = $('ai-provider').value;
+    const config = providers[id];
+    $('api-key').value = '';
+    $('api-key').placeholder = id === provider && apiKey ? 'Leave blank to keep connected key' : 'Your '+config.name+' API key';
+    $('ai-model').value = id === provider && model ? model : config.model;
+    $('provider-key-link').href = config.keys;
+    $('provider-key-link').textContent = 'Get a '+config.name+' key ↗';
+    $('provider-model-link').href = config.models;
+    $('settings-status').textContent = '';
+  }
+  $('ai-provider').addEventListener('change', providerFields);
+  $('test-ai').addEventListener('click', async () => {
+    const id = $('ai-provider').value;
+    const key = $('api-key').value.trim() || (id === provider ? apiKey : '');
+    if (!key) { $('settings-status').textContent = 'Enter a key first.'; return; }
+    $('test-ai').disabled = true;
+    $('settings-status').textContent = 'Checking connection…';
+    try {
+      const response = await fetch(providers[id].base+'/models', {
+        headers:providerHeaders(id,key), signal:AbortSignal.timeout(15000)
+      });
+      $('settings-status').textContent = response.ok
+        ? 'Connection verified. Model access is checked when you send a message.'
+        : 'Connection failed ('+response.status+'). Check your key and account access.';
+    } catch { $('settings-status').textContent = 'Could not connect. Check your network and provider access.'; }
+    finally { $('test-ai').disabled = false; }
+  });
   let apiKey = '', model = '', messages = [], chatBusy = false, requestController = null;
-  function openSettings() { $('api-key').value = ''; $('api-key').placeholder = apiKey ? 'Key connected — leave blank to keep it' : 'sk-or-…'; $('settings-status').textContent = ''; $('settings-dialog').showModal(); }
+  function openSettings() { $('api-key').value = ''; $('api-key').placeholder = apiKey ? 'Key connected — leave blank to keep it' : 'sk-or-…'; $('ai-provider').value = provider; providerFields(); $('settings-dialog').showModal(); }
   $('open-settings').addEventListener('click', openSettings);
   $('chat-connect').addEventListener('click', openSettings);
   function updateConnection() {
@@ -195,12 +234,14 @@
   }
   $('settings-form').addEventListener('submit', event => {
     event.preventDefault();
-    const key = $('api-key').value.trim() || apiKey;
+    const selectedProvider = $('ai-provider').value;
+    const key = $('api-key').value.trim() || (selectedProvider === provider ? apiKey : '');
     const selectedModel = $('ai-model').value.trim();
-    if (!key || key.length < 12) { $('settings-status').textContent = 'Enter your OpenRouter API key to continue.'; return; }
-    if (!/^[a-zA-Z0-9_.~:/-]+$/.test(selectedModel) || !selectedModel.includes('/')) { $('settings-status').textContent = 'Use a model ID from OpenRouter, such as openrouter/auto.'; return; }
+    if (!key || key.length < 12) { $('settings-status').textContent = 'Enter your selected provider’s API key to continue.'; return; }
+    if (!/^[a-zA-Z0-9_.~:/-]+$/.test(selectedModel)) { $('settings-status').textContent = 'Enter a valid model ID from your provider.'; return; }
     if (requestController) requestController.abort();
-    apiKey = key; model = selectedModel; $('api-key').value = ''; updateConnection(); $('settings-dialog').close();
+    if (provider !== selectedProvider) clearChat();
+    provider = selectedProvider; apiKey = key; model = selectedModel; $('api-key').value = ''; updateConnection(); $('settings-dialog').close();
     toast('AI settings saved for this tab. Your key is verified with your first message.');
   });
   $('disconnect-ai').addEventListener('click', () => {
@@ -227,20 +268,25 @@
     const timeout = setTimeout(() => controller.abort(), 60000);
     const nextMessages = [...messages, { role: 'user', content: text }].slice(-20);
     try {
-      const response = await fetch('https://openrouter.ai/api/v1/chat/completions', {
-        method: 'POST', headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' }, signal: controller.signal,
-        body: JSON.stringify({ model, messages: [{ role:'system',content:'You are StudyPal, a warm, concise study buddy. Help students understand concepts, plan realistic study sessions, and practice with questions. Guide their thinking and be clear about uncertainty.' }, ...nextMessages], max_tokens: 1200 })
+      const system = 'You are StudyPal, a warm, concise study buddy. Help students understand concepts, plan realistic study sessions, and practice with questions. Guide their thinking and be clear about uncertainty.';
+      const payload = provider === 'claude'
+        ? {model, system, messages:nextMessages, max_tokens:1200}
+        : {model, messages:[{role:'system',content:system},...nextMessages], max_completion_tokens:1200};
+      if (provider === 'openrouter') { payload.max_tokens = 1200; delete payload.max_completion_tokens; }
+      const response = await fetch(providers[provider].base + (provider === 'claude' ? '/messages' : '/chat/completions'), {
+        method: 'POST', headers: providerHeaders(provider,apiKey), signal: controller.signal,
+        body: JSON.stringify(payload)
       });
       if (!response.ok) {
-        const errors = { 401: 'That key wasn’t accepted. Check your OpenRouter key in AI settings.', 402:'Your OpenRouter account needs credits. Check your balance or select an available free model.', 403:'OpenRouter denied this request. Check your key permissions and model access.', 404:'That model isn’t available. Choose a current model ID in AI settings.', 429:'Your provider is receiving too many requests. Take a moment and try again.' };
+        const errors = { 401: 'That key wasn’t accepted. Check your provider key in AI settings.', 402:'Your provider account needs credits or billing access.', 403:'Your provider denied this request. Check your key permissions and model access.', 404:'That model isn’t available. Choose a current model ID in AI settings.', 429:'Your provider is receiving too many requests. Take a moment and try again.' };
         throw new Error(errors[response.status] || `Your AI provider couldn’t complete this request (${response.status}). Please try again.`);
       }
-      const data = await response.json(); const reply = data.choices?.[0]?.message?.content;
+      const data = await response.json(); const reply = provider === 'claude' ? data.content?.filter(block => block.type === 'text').map(block => block.text).join('\n') : data.choices?.[0]?.message?.content;
       if (typeof reply !== 'string' || !reply.trim()) throw new Error('The model returned no text. Try another text model or rephrase your question.');
       if (controller.signal.aborted) return;
       messages = [...nextMessages,{ role:'assistant', content:reply }]; addMessage('assistant',reply); $('chat-status').textContent = '';
     } catch (error) {
-      $('chat-status').textContent = error.name === 'AbortError' ? 'Request stopped. You can try again when you’re ready.' : error instanceof TypeError ? 'Couldn’t reach OpenRouter. Check your connection and try again.' : error.message;
+      $('chat-status').textContent = error.name === 'AbortError' ? 'Request stopped. You can try again when you’re ready.' : error instanceof TypeError ? 'Couldn’t reach your provider. Check your connection and try again.' : error.message;
       if (!$('chat-input').value) $('chat-input').value = text;
     } finally { clearTimeout(timeout); chatBusy = false; requestController = null; $('send-chat').disabled = false; $('clear-chat').disabled = false; }
   });
