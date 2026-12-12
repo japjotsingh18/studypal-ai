@@ -20,3 +20,15 @@
   .sequence-board button.echo-tap { animation: echo-highlight 320ms step-end !important; }
   @keyframes echo-highlight { from { background: #c5dcc6; box-shadow: inset 0 0 0 3px #486951; opacity: 1; } }
 }
+
+.word-bank { display:flex; flex-wrap:wrap; gap:8px; margin:16px 0; }
+.word-bank button:disabled { cursor:default; opacity:.45; }
+.desk-pair { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px; }
+.desk-pair figure { margin:0; }
+.desk-pair figcaption { font-size:11px; margin-bottom:5px; }
+.desk-scene { display:grid; grid-template-columns:repeat(3,1fr); background:linear-gradient(#e6eddf 49%,#b18f70 50%,#e4ccb2 55%); padding:8px 2px; border-radius:10px; }
+.desk-scene > * { display:grid; place-items:center; min-width:0; min-height:48px; font-size:clamp(18px,4vw,26px); }
+.desk-object { border:2px solid transparent; border-radius:8px; background:transparent; padding:0; }
+.desk-object:enabled:hover { background:#ffffff75; }
+.desk-object.found { border-color:#42644c; background:#e3efdc; opacity:1; }
+@media(max-width:420px){.desk-pair{grid-template-columns:1fr}.desk-scene > *{min-height:42px}}

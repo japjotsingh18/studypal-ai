@@ -5,7 +5,7 @@
 <meta name="theme-color" content="#f8f7f2"><meta name="description" content="A little space for big ideas. Focus, track your progress, take a playful break, and study with your own AI.">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self' https://openrouter.ai; base-uri 'none'; object-src 'none'; form-action 'self'">
 <title>StudyPal AI · Your little focus space</title>
-<link rel="icon" href="./favicon.svg" type="image/svg+xml"><link rel="stylesheet" href="./style.css?v=break-4"><script src="./script.js?v=break-4" defer></script>
+<link rel="icon" href="./favicon.svg" type="image/svg+xml"><link rel="stylesheet" href="./style.css?v=games-5"><script src="./script.js?v=games-5" defer></script>
 </head>
 <body>
 <aside class="sidebar">
@@ -14,7 +14,7 @@
 <nav aria-label="Main navigation">
 <button class="nav-item active" data-view="focus"><span>◷</span> My focus space</button>
 <button class="nav-item" data-view="history"><span>▥</span> Study history</button>
-<button class="nav-item" data-view="games"><span>♧</span> The break room <span class="nav-new">5</span></button>
+<button class="nav-item" data-view="games"><span>♧</span> The break room <span class="nav-new">7</span></button>
 <button class="nav-item" data-view="assistant"><span>✧</span> AI study buddy</button>
 </nav>
 <div class="sidebar-note"><span class="sprout">♧</span><p>Small steps.<br>Steady growth.</p><span>A little focus goes a long way.</span></div>
@@ -39,7 +39,7 @@
 <div class="bottom-note">✳ &nbsp; Your pace is a good pace. Keep showing up.</div>
 </section>
 <section id="view-history" class="view" hidden><div class="page-heading"><div class="eyebrow">LOOK HOW FAR YOU’VE COME</div><h1>Little moments, real progress<span>.</span></h1><p>Your focus sessions, saved on this browser.</p></div><div class="card history-card"><div class="card-header"><h2>Your last seven days</h2><button class="secondary" id="export-history">Export CSV ↗</button></div><div id="weekly-chart" class="weekly-chart" aria-label="Minutes focused each day"></div></div><div class="card history-card"><div class="card-header"><h2>Session journal</h2><span class="micro" id="history-total"></span></div><div id="session-list"></div></div></section>
-<section id="view-games" class="view" hidden><div class="page-heading"><div class="eyebrow">REST IS PART OF THE PROCESS</div><h1>Welcome to the break room<span>.</span></h1><p>Five little ways to reset after studying.</p></div><div class="break-banner"><span>☕</span><div><h2>A fresh mind makes room for fresh ideas.</h2><p>Play during any running break. Finish a full focus timer to keep all five games unlocked in this browser.</p></div></div><div class="game-grid" id="all-games"></div></section>
+<section id="view-games" class="view" hidden><div class="page-heading"><div class="eyebrow">REST IS PART OF THE PROCESS</div><h1>Welcome to the break room<span>.</span></h1><p>Seven little ways to reset after studying.</p></div><div class="break-banner"><span>☕</span><div><h2>A fresh mind makes room for fresh ideas.</h2><p>Play during any running break. Finish a full focus timer to keep all seven games unlocked in this browser.</p></div></div><div class="game-grid" id="all-games"></div></section>
 <section id="view-assistant" class="view" hidden><div class="page-heading"><div class="eyebrow">A LITTLE HELP ALONG THE WAY</div><h1>Think it through, together<span>.</span></h1><p>Your questions. Your model. Your study buddy.</p></div><div class="card chat-card"><div class="card-header"><h2>✧ &nbsp; AI study buddy</h2><button class="secondary" id="chat-connect">Connect your AI ↗</button></div><div class="chat-messages" id="chat-messages" role="log" aria-live="polite"><div class="chat-welcome"><span>✧</span><h2>Big question? Start here.</h2><p>Connect your own OpenRouter key to chat with your choice of AI, right in your focus space.</p><div class="prompt-chips"><button data-prompt="Help me build a realistic study plan. Ask me about my subjects and available time first.">Make a study plan ↗</button><button data-prompt="Help me understand a difficult concept. Ask me what topic I am studying first.">Explain a concept ↗</button><button data-prompt="Quiz me to help me study. Ask me my topic and level first, then ask one question at a time.">Quiz me on a topic ↗</button></div></div></div><div id="chat-status" class="chat-status" role="status"></div><form id="chat-form" class="chat-form"><label class="sr-only" for="chat-input">Message your study buddy</label><textarea id="chat-input" rows="2" maxlength="8000" placeholder="What’s on your mind?"></textarea><button class="primary" id="send-chat" type="submit" aria-label="Send message">↑</button></form><div class="chat-footer"><span>AI can make mistakes. Double-check what matters.</span><button class="text-button" id="clear-chat">Clear chat</button></div></div></section>
 </main><footer class="main-footer"><span>studypal AI <span>·</span> a little space for big ideas</span><a href="https://github.com/japjotsingh18/studypal-ai" target="_blank" rel="noopener noreferrer">Made with care ↗</a></footer>
 </div>

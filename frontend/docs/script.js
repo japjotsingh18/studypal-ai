@@ -4,6 +4,8 @@
   const STORE = 'studypal.cozy.v1';
   const modes = { focus: 25 * 60, short: 5 * 60, long: 15 * 60 };
   const gameInfo = [
+    {id:'ladder', name:'Word Ladder', icon:'↥', color:'sage', desc:'Connect two words, one letter at a time.', tag:'WORDS · PUZZLE', fresh:true},
+    {id:'difference', name:'Spot the Difference', icon:'◉', color:'peach', desc:'Find three changes in a cozy desk scene.', tag:'OBSERVATION · 3 FINDS', fresh:true},
     { id: 'scramble', name: 'Word Scramble', icon: 'Aa', color: 'sage', desc: 'A little wordplay to clear your head.', tag: 'WORDS · AT YOUR PACE', fresh: true },
     { id: 'memory', name: 'Memory Match', icon: '▦', color: 'peach', desc: 'Find the pairs. Find your flow.', tag: 'MEMORY · 8 PAIRS', fresh: true },
     { id: 'quiz', name: 'Brain Flash', icon: 'ϟ', color: 'lavender', desc: 'Small questions. Fresh connections.', tag: 'QUICK THINKING · 5 QUESTIONS' },
@@ -250,7 +252,7 @@
   function setBest(score, lowerIsBetter = false) {
     const old = Number(state.best[currentGame]);
     if (!Number.isFinite(old) || (lowerIsBetter ? score < old : score > old)) { state.best[currentGame] = score; persist(); }
-    $('game-best').textContent = `Personal best: ${state.best[currentGame] ?? '—'}${currentGame === 'memory' ? ' moves' : ''}`;
+    $('game-best').textContent = `Personal best: ${state.best[currentGame] ?? '—'}${currentGame === 'memory' ? ' moves' : currentGame === 'ladder' ? ' steps' : ''}`;
   }
   function renderGameCards(id, items) {
     for (const game of items) {
@@ -267,7 +269,7 @@
     const unlocked = gamesAvailable();
     $('break-games').hidden = !(mode !== 'focus' && startedAt !== null);
     if (!unlocked && $('game-dialog').open) $('game-dialog').close();
-    $('game-access').textContent = state.gamesUnlocked ? 'All five games are unlocked.' : unlocked ? 'All five games are available during this break.' : 'Start a break to play, or complete a focus timer to keep the games unlocked.';
+    $('game-access').textContent = state.gamesUnlocked ? 'All seven games are unlocked.' : unlocked ? 'All seven games are available during this break.' : 'Start a break to play, or complete a focus timer to keep the games unlocked.';
     document.querySelectorAll('.game-card').forEach(card => {
       card.disabled = !unlocked;
       card.title = unlocked ? '' : 'Start a break or complete a focus timer to play';
@@ -284,13 +286,114 @@
     cleanupGame(); cleanupGame = () => {}; gameGeneration++;
     const game = gameInfo.find(g => g.id === currentGame);
     $('game-title').textContent = game.name; $('game-description').textContent = game.desc; $('game-content').replaceChildren();
-    $('game-best').textContent = `Personal best: ${state.best[currentGame] ?? '—'}${currentGame === 'memory' ? ' moves' : ''}`;
-    ({ scramble: scrambleGame, memory: memoryGame, quiz: quizGame, palindrome: palindromeGame, emoji: emojiGame })[currentGame]();
+    $('game-best').textContent = `Personal best: ${state.best[currentGame] ?? '—'}${currentGame === 'memory' ? ' moves' : currentGame === 'ladder' ? ' steps' : ''}`;
+    ({ ladder: wordLadderGame, difference: differenceGame, scramble: scrambleGame, memory: memoryGame, quiz: quizGame, palindrome: palindromeGame, emoji: emojiGame })[currentGame]();
   }
   $('restart-game').addEventListener('click',startGame);
   $('game-dialog').addEventListener('close', () => { cleanupGame(); gameGeneration++; });
   function makeFeedback() { const p = document.createElement('p'); p.className = 'game-feedback'; p.setAttribute('role','status'); $('game-content').append(p); return p; }
   function shuffle(items) { const a = [...items]; for (let i = a.length-1; i>0; i--) { const j = Math.floor(Math.random()*(i+1)); [a[i],a[j]] = [a[j],a[i]]; } return a; }
+
+  const ladderPuzzles = [
+    ['COLD','WARM','COLD CORD CARD WARD WARM WORD WORM SOLD GOLD BOLD BARD HARD HARM FORM FORD FARM'],
+    ['HEAD','TAIL','HEAD HEAL TEAL TELL TALL TAIL HEEL FEEL FELL FALL HALL HAIL MAIL MEAL SEAL REAL RAIL'],
+    ['DARK','LIME','DARK DARN BARN BARE CARE CAME LAME LIME PARK LARK MARK MARE HARE HARM FARM FARE FAME DAME BARK']
+  ];
+  let ladderIndex = Math.floor(Math.random() * ladderPuzzles.length);
+  function wordLadderGame() {
+    const [start, target, pool] = ladderPuzzles[ladderIndex];
+    ladderIndex = (ladderIndex + 1) % ladderPuzzles.length;
+    const path = [start];
+    const goal = document.createElement('h3');
+    goal.textContent = start + ' → ' + target;
+    const instructions = document.createElement('p');
+    instructions.textContent = 'Reach the target by choosing words that differ from your current word by exactly one letter. Undo a step if you get stuck.';
+    const trail = document.createElement('p');
+    trail.setAttribute('aria-live','polite');
+    const bank = document.createElement('div');
+    bank.className = 'word-bank';
+    const undo = gameButton('Undo last step', () => { path.pop(); draw(); });
+    const next = gameButton('Next ladder →', startGame, 'primary');
+    $('game-content').append(goal,instructions,trail,bank,undo,next);
+    function draw() {
+      const last = path[path.length - 1];
+      const won = last === target;
+      trail.textContent = path.join(' → ') + (won ? ' · Solved in ' + (path.length - 1) + ' steps!' : '');
+      undo.disabled = path.length === 1 || won;
+      next.hidden = !won;
+      bank.replaceChildren();
+      if (won) {
+        setBest(path.length - 1, true);
+        return;
+      }
+      for (const word of pool.split(' ').sort()) {
+        const tile = gameButton(word, () => { path.push(word); draw(); });
+        tile.disabled = path.includes(word) || [...word].filter((letter,i) => letter !== last[i]).length !== 1;
+        bank.append(tile);
+      }
+    }
+    draw();
+  }
+
+  const deskScenes = [
+    {name:'Morning notes', items:['🌿','⏰','🖼️','📚','☕','✏️'], changes:{0:'🌵',2:'🗓️',5:'🖊️'}},
+    {name:'Art afternoon', items:['🌷','🖼️','🪴','🎨','📓','🖌️'], changes:{1:'🪞',3:'🧵',4:'📖'}},
+    {name:'Evening reading', items:['🌙','🕰️','🌱','📖','🫖','🕯️'], changes:{0:'⭐',4:'☕',5:'💡'}}
+  ];
+  const deskLabels = ['upper left','upper middle','upper right','desk left','desk middle','desk right'];
+  let sceneIndex = Math.floor(Math.random() * deskScenes.length);
+  function differenceGame() {
+    const scene = deskScenes[sceneIndex];
+    sceneIndex = (sceneIndex + 1) % deskScenes.length;
+    const found = new Set();
+    let misses = 0;
+    const instructions = document.createElement('p');
+    instructions.textContent = scene.name + ' · Compare the two desks. Select the three changed objects in the second scene.';
+    const pair = document.createElement('div');
+    pair.className = 'desk-pair';
+    const result = document.createElement('p');
+    result.setAttribute('role','status');
+    result.textContent = '0 of 3 found';
+    const next = gameButton('Next scene →', startGame, 'primary');
+    next.hidden = true;
+    $('game-content').append(instructions,pair,result,next);
+    for (const changed of [false,true]) {
+      const figure = document.createElement('figure');
+      const caption = document.createElement('figcaption');
+      caption.textContent = changed ? '2 · Find the differences' : '1 · Original desk';
+      const desk = document.createElement('div');
+      desk.className = 'desk-scene';
+      figure.append(caption,desk);
+      pair.append(figure);
+      scene.items.forEach((original,i) => {
+        const symbol = changed && scene.changes[i] ? scene.changes[i] : original;
+        const tile = changed ? gameButton(symbol, () => select(i,tile,desk), 'desk-object') : document.createElement('span');
+        tile.textContent = symbol;
+        if (changed) tile.setAttribute('aria-label',deskLabels[i] + ' ' + symbol);
+        desk.append(tile);
+      });
+    }
+    function select(i,tile,desk) {
+      if (found.has(i)) return;
+      if (!scene.changes[i]) {
+        misses++;
+        result.textContent = 'That object matches. ' + found.size + ' of 3 found.';
+        return;
+      }
+      found.add(i);
+      tile.classList.add('found');
+      tile.disabled = true;
+      result.textContent = found.size + ' of 3 found.';
+      if (found.size === 3) {
+        Array.from(desk.children).forEach(item => { item.disabled = true; });
+        const score = Math.max(1, 10 - misses);
+        setBest(score);
+        result.textContent = 'All three found! Score: ' + score + ' / 10.';
+        next.hidden = false;
+      }
+    }
+  }
+
   function scrambleGame() {
     const words = shuffle([{word:'GARDEN',hint:'A place where things grow'},{word:'PENCIL',hint:'A trusty tool for your notes'},{word:'CURIOUS',hint:'Always wanting to learn more'},{word:'PLANET',hint:'A world orbiting a star'},{word:'CHAPTER',hint:'One part of a book'},{word:'BALANCE',hint:'A little work, a little rest'},{word:'BREATHE',hint:'Slow down and do this'},{word:'JOURNEY',hint:'Every small step is part of one'},{word:'COFFEE',hint:'A familiar study companion'},{word:'LEARN',hint:'Discover something new'}]);
     let index=0,score=0;
