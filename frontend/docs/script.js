@@ -330,11 +330,15 @@
     const symbols=['🌿','☀️','🌷','☕','🍋','🦋'];let sequence=[],position=0,accepting=false,timers=[];
     const status=document.createElement('p');status.className='game-score';const board=document.createElement('div');board.className='sequence-board';$('game-content').append(status,board);const feedback=makeFeedback();
     const buttons=symbols.map((symbol,i)=>{const btn=gameButton(symbol,()=>{
-      if(!accepting)return;
+      if (!accepting) return;
+      btn.classList.remove('echo-tap');
+      void btn.offsetWidth; // Restart the pulse even for two taps on the same tile.
+      btn.classList.add('echo-tap');
+      status.textContent = `Round ${sequence.length} · Entered ${position + 1} of ${sequence.length} · ${symbol}`;
       if(i!==sequence[position]){accepting=false;buttons.forEach(b=>{b.disabled=true;});const completed=sequence.length-1;setBest(completed);feedback.textContent=`A good little try! You completed ${completed} ${completed===1?'round':'rounds'}. Start again when you’re ready.`;return;}
       position++;if(position===sequence.length){accepting=false;buttons.forEach(b=>{b.disabled=true;});setBest(sequence.length);feedback.textContent='You got it. Let’s grow the pattern.';timers.push(setTimeout(nextRound,1000));}
-    },'');btn.setAttribute('aria-label',['Leaf','Sun','Flower','Coffee','Lemon','Butterfly'][i]);board.append(btn);return btn;});
-    function nextRound(){sequence.push(Math.floor(Math.random()*6));position=0;accepting=false;buttons.forEach(b=>{b.disabled=true;});status.textContent=`Round ${sequence.length} · Watch the pattern`;feedback.textContent='Watch closely…';sequence.forEach((i,n)=>{timers.push(setTimeout(()=>buttons[i].classList.add('lit'),n*800+500));timers.push(setTimeout(()=>buttons[i].classList.remove('lit'),n*800+1050));});timers.push(setTimeout(()=>{accepting=true;buttons.forEach(b=>{b.disabled=false;});feedback.textContent='Your turn. Repeat the pattern.';},sequence.length*800+500));}
+    },'');btn.addEventListener('animationend', () => btn.classList.remove('echo-tap'));btn.setAttribute('aria-label',['Leaf','Sun','Flower','Coffee','Lemon','Butterfly'][i]);board.append(btn);return btn;});
+    function nextRound(){sequence.push(Math.floor(Math.random()*6));position=0;accepting=false;buttons.forEach(b=>{b.disabled=true;});status.textContent=`Round ${sequence.length} · Watch the pattern`;feedback.textContent='Watch closely…';sequence.forEach((i,n)=>{timers.push(setTimeout(()=>buttons[i].classList.add('lit'),n*800+500));timers.push(setTimeout(()=>buttons[i].classList.remove('lit'),n*800+1050));});timers.push(setTimeout(()=>{accepting=true;buttons.forEach(b=>{b.disabled=false;});status.textContent = `Round ${sequence.length} · Your turn · 0 of ${sequence.length}`;feedback.textContent='Your turn. Repeat the pattern.';},sequence.length*800+500));}
     cleanupGame=()=>timers.forEach(clearTimeout);nextRound();
   }
   document.querySelectorAll('[data-close]').forEach(btn=>btn.addEventListener('click',()=>$(btn.dataset.close).close()));
